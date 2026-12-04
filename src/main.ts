@@ -220,6 +220,7 @@ class TangaiApp {
   private myName = '弹盖玩家';
   private myStyleId = CAP_STYLES[0].id;
   private onlineCreateMode: GameMode = 'snooker';
+  private matchmakingMode: GameMode = 'snooker';
   private onlineBoX: BoOption = 3;
   private joinCodeInput = '';
   private room: RoomSnapshot | null = null;
@@ -436,7 +437,7 @@ class TangaiApp {
     this.saveProfile();
     this.beginPendingRoomAction('matching');
     this.network.send({
-      type: 'join_matchmaking',
+      type: this.matchmakingMode === 'demon' ? 'join_demon_matchmaking' : 'join_matchmaking',
       playerName: this.myName.trim() || '玩家',
       styleId: this.myStyleId,
     });
@@ -2172,7 +2173,9 @@ class TangaiApp {
     const isMatching = this.pendingRoomAction === 'matching';
     const isCancelling = this.matchmakingCancelTarget !== null;
     const isCreateDemon = this.onlineCreateMode === 'demon';
-    let matchLabel = `1 对 1 · BO${MATCHMAKING_BO}`;
+    const isMatchDemon = this.matchmakingMode === 'demon';
+    const entryBusy = this.pendingRoomAction !== 'none';
+    let matchLabel = isMatchDemon ? '4 人 · 随机分配角色' : `1 对 1 · BO${MATCHMAKING_BO}`;
     if (isMatching) {
       const status = this.matchmakingStatus;
       matchLabel = status ? `正在匹配 · ${status.playerCount}/${status.maxPlayers} 人` : '正在连接…';
@@ -2221,9 +2224,19 @@ class TangaiApp {
             <span>快速匹配</span>
             <span class="meta" role="status">${matchLabel}</span>
           </div>
+          <div class="mode-switch-row" style="margin-bottom:11px;" role="group" aria-label="匹配模式">
+            <button class="mode-card-btn ${!isMatchDemon ? 'active' : ''}" data-matchmaking-mode="snooker" aria-pressed="${!isMatchDemon}" ${entryBusy ? 'disabled' : ''}>
+              <span class="mode-card-title">1v1 斯诺克</span>
+              <span class="mode-card-desc">2 人计分制</span>
+            </button>
+            <button class="mode-card-btn ${isMatchDemon ? 'active demon-active' : ''}" data-matchmaking-mode="demon" aria-pressed="${isMatchDemon}" ${entryBusy ? 'disabled' : ''}>
+              <span class="mode-card-title">4 人魔王模式</span>
+              <span class="mode-card-desc">1 魔王 vs 3 勇士</span>
+            </button>
+          </div>
           ${isMatching
             ? `<button class="btn btn-ghost btn-full" id="btn-cancel-matchmaking" ${isCancelling ? 'disabled' : ''}>取消匹配</button>`
-            : `<button class="btn btn-blue btn-full" id="btn-start-matchmaking" ${this.pendingRoomAction !== 'none' ? 'disabled' : ''}>开始匹配</button>`}
+            : `<button class="btn btn-blue btn-full" id="btn-start-matchmaking" ${this.pendingRoomAction !== 'none' ? 'disabled' : ''}>${isMatchDemon ? '开始魔王匹配' : '开始匹配'}</button>`}
         </div>
 
         <div class="card">
@@ -3684,6 +3697,17 @@ class TangaiApp {
     codeInput?.addEventListener('input', () => {
       this.joinCodeInput = codeInput.value.replace(/[^0-9A-Za-z]/g, '').toUpperCase();
       codeInput.value = this.joinCodeInput;
+    });
+
+    this.root.querySelectorAll<HTMLElement>('[data-matchmaking-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (this.pendingRoomAction !== 'none') return;
+        const mode = btn.dataset.matchmakingMode;
+        if (mode === 'snooker' || mode === 'demon') {
+          this.matchmakingMode = mode;
+          this.renderScreen();
+        }
+      });
     });
 
     this.root.querySelector('#btn-start-matchmaking')?.addEventListener('click', () => {

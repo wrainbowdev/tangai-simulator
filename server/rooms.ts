@@ -97,7 +97,7 @@ interface MatchmakingEntry {
   lastSeenAt: number;
 }
 
-const MATCHMAKING_PLAYERS = 2;
+const MATCHMAKING_MODES = ['snooker', 'demon'] as const;
 const ROOM_IDLE_TTL_MS = 30 * 60 * 1000;
 const DISCONNECT_LOBBY_HOST_GRACE_MS = 90 * 1000;
 const DISCONNECT_LOBBY_GUEST_GRACE_MS = 20 * 1000;
@@ -138,7 +138,10 @@ function sanitizeStyle(raw: unknown, usedStyles: Set<string>): string {
 export class RoomManager {
   private rooms = new Map<string, Room>();
   private bindings = new Map<RoomSocket, SocketBinding>();
-  private matchmakingQueue = new Map<RoomSocket, MatchmakingEntry>();
+  private readonly matchmakingQueues: Record<GameMode, Map<RoomSocket, MatchmakingEntry>> = {
+    snooker: new Map(),
+    demon: new Map(),
+  };
 
   constructor(options: RoomManagerOptions = {}) {
     if (options.autoCleanup !== false) {
@@ -159,7 +162,7 @@ export class RoomManager {
   } {
     const room = this.rooms.get(code.trim().toUpperCase());
     if (!room) {
-      return { exists: false, playerCount: 0, maxPlayers: MATCHMAKING_PLAYERS };
+      return { exists: false, playerCount: 0, maxPlayers: maxPlayersForMode('snooker') };
     }
     return {
       exists: true,
@@ -188,6 +191,17 @@ export class RoomManager {
     room.warriorOrder = keptWarriors;
   }
 
+  private randomizeDemonRoles(room: Room): void {
+    const ids = room.members.map((m) => m.id);
+    for (let i = ids.length - 1; i > 0; i--) {
+      const j = randomInt(0, i + 1);
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+    }
+    room.demonPlayerId = ids[0] ?? null;
+    room.warriorOrder = ids.slice(1);
+    this.syncDemonRoles(room);
+  }
+
   public getStats() {
     let connectedPlayers = 0;
     for (const room of this.rooms.values()) {
@@ -196,7 +210,7 @@ export class RoomManager {
     return {
       rooms: this.rooms.size,
       connectedPlayers,
-      matchmakingPlayers: this.matchmakingQueue.size,
+      matchmakingPlayers: this.matchmakingQueues.snooker.size + this.matchmakingQueues.demon.size,
     };
   }
 
@@ -341,6 +355,7 @@ export class RoomManager {
         return;
 
       case 'join_matchmaking':
+      case 'join_demon_matchmaking':
         this.handleJoinMatchmaking(ws, msg);
         return;
 
@@ -452,14 +467,7 @@ export class RoomManager {
         }
 
         if (msg.randomize) {
-          const ids = room.members.map((m) => m.id);
-          for (let i = ids.length - 1; i > 0; i--) {
-            const j = randomInt(0, i + 1);
-            [ids[i], ids[j]] = [ids[j], ids[i]];
-          }
-          room.demonPlayerId = ids[0] ?? null;
-          room.warriorOrder = ids.slice(1);
-          this.syncDemonRoles(room);
+          this.randomizeDemonRoles(room);
           this.broadcastRoom(room);
           break;
         }
@@ -855,7 +863,7 @@ export class RoomManager {
 
   private handleJoinMatchmaking(
     ws: RoomSocket,
-    msg: Extract<ClientMessage, { type: 'join_matchmaking' }>,
+    msg: Extract<ClientMessage, { type: 'join_matchmaking' | 'join_demon_matchmaking' }>,
   ): void {
     if (ws.readyState !== SOCKET_OPEN) return;
     if (this.bindings.has(ws)) {
@@ -863,20 +871,26 @@ export class RoomManager {
       return;
     }
 
+    const mode = msg.type === 'join_demon_matchmaking' ? 'demon' : 'snooker';
+    const otherMode = mode === 'demon' ? 'snooker' : 'demon';
+    if (this.matchmakingQueues[otherMode].delete(ws)) this.broadcastMatchmaking(otherMode);
+
+    const queue = this.matchmakingQueues[mode];
+    const maxPlayers = maxPlayersForMode(mode);
     const now = Date.now();
-    this.matchmakingQueue.set(ws, {
+    queue.set(ws, {
       playerName: msg.playerName,
       styleId: msg.styleId,
       lastSeenAt: now,
     });
-    this.pruneMatchmakingQueue(now);
-    if (this.matchmakingQueue.size < MATCHMAKING_PLAYERS) {
-      this.broadcastMatchmaking();
+    this.pruneMatchmakingQueue(mode, now);
+    if (queue.size < maxPlayers) {
+      this.broadcastMatchmaking(mode);
       return;
     }
 
     const usedStyles = new Set<string>();
-    const entries = Array.from(this.matchmakingQueue).slice(0, MATCHMAKING_PLAYERS);
+    const entries = Array.from(queue).slice(0, maxPlayers);
     const members = entries.map(([socket, entry], index) => {
       const playerNumber = index + 1;
       const styleId = sanitizeStyle(usedStyles.has(entry.styleId) ? undefined : entry.styleId, usedStyles);
@@ -897,8 +911,8 @@ export class RoomManager {
     const room: Room = {
       code: this.generateRoomCode(),
       hostId: members[0].id,
-      mode: 'snooker',
-      boX: MATCHMAKING_BO,
+      mode,
+      boX: mode === 'demon' ? 1 : MATCHMAKING_BO,
       status: 'lobby',
       members,
       demonPlayerId: null,
@@ -906,11 +920,12 @@ export class RoomManager {
       game: null,
       lastActivity: now,
     };
+    if (mode === 'demon') this.randomizeDemonRoles(room);
     this.startRoomGame(room);
     this.rooms.set(room.code, room);
 
     for (const member of members) {
-      this.matchmakingQueue.delete(member.socket);
+      queue.delete(member.socket);
       this.bindings.set(member.socket, { roomCode: room.code, playerId: member.id });
     }
     const snapshot = this.buildSnapshot(room);
@@ -922,29 +937,33 @@ export class RoomManager {
         room: snapshot,
       });
     }
-    this.broadcastMatchmaking();
+    this.broadcastMatchmaking(mode);
   }
 
-  private broadcastMatchmaking(): void {
-    const playerCount = this.matchmakingQueue.size;
-    for (const socket of this.matchmakingQueue.keys()) {
+  private broadcastMatchmaking(mode: GameMode): void {
+    const queue = this.matchmakingQueues[mode];
+    const playerCount = queue.size;
+    for (const socket of queue.keys()) {
       this.send(socket, {
         type: 'matchmaking_status',
         playerCount,
-        maxPlayers: MATCHMAKING_PLAYERS,
+        maxPlayers: maxPlayersForMode(mode),
       });
     }
   }
 
   private removeFromMatchmaking(ws: RoomSocket): void {
-    if (this.matchmakingQueue.delete(ws)) this.broadcastMatchmaking();
+    for (const mode of MATCHMAKING_MODES) {
+      if (this.matchmakingQueues[mode].delete(ws)) this.broadcastMatchmaking(mode);
+    }
   }
 
-  private pruneMatchmakingQueue(now: number): boolean {
-    const previousCount = this.matchmakingQueue.size;
-    for (const [socket, entry] of this.matchmakingQueue) {
+  private pruneMatchmakingQueue(mode: GameMode, now: number): boolean {
+    const queue = this.matchmakingQueues[mode];
+    const previousCount = queue.size;
+    for (const [socket, entry] of queue) {
       if (socket.readyState !== SOCKET_OPEN || now - entry.lastSeenAt >= SOCKET_STALE_TIMEOUT_MS) {
-        this.matchmakingQueue.delete(socket);
+        queue.delete(socket);
         this.send(socket, {
           type: 'error',
           code: 'MATCHMAKING_TIMEOUT',
@@ -952,11 +971,11 @@ export class RoomManager {
         });
       }
     }
-    return this.matchmakingQueue.size !== previousCount;
+    return queue.size !== previousCount;
   }
 
   private touchSocket(ws: RoomSocket): void {
-    const queueEntry = this.matchmakingQueue.get(ws);
+    const queueEntry = this.matchmakingQueues.snooker.get(ws) ?? this.matchmakingQueues.demon.get(ws);
     if (queueEntry) {
       queueEntry.lastSeenAt = Date.now();
       return;
@@ -1372,7 +1391,9 @@ export class RoomManager {
   }
 
   public cleanupStale(now = Date.now()): void {
-    if (this.pruneMatchmakingQueue(now)) this.broadcastMatchmaking();
+    for (const mode of MATCHMAKING_MODES) {
+      if (this.pruneMatchmakingQueue(mode, now)) this.broadcastMatchmaking(mode);
+    }
     for (const [code, room] of this.rooms.entries()) {
       if (room.status === 'lobby') {
         const changed = this.pruneExpiredLobbyMembers(room, now);

@@ -31,6 +31,7 @@ function isRoomInitMessage(msg: ClientMessage): boolean {
     msg.type === 'create_room' ||
     msg.type === 'join_room' ||
     msg.type === 'join_matchmaking' ||
+    msg.type === 'join_demon_matchmaking' ||
     msg.type === 'reconnect_room'
   );
 }

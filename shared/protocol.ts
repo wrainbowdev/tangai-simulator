@@ -62,7 +62,7 @@ export type ClientMessage =
       resumeToken?: string;
     }
   | {
-      type: 'join_matchmaking';
+      type: 'join_matchmaking' | 'join_demon_matchmaking';
       playerName: string;
       styleId: string;
     }
