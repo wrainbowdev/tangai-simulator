@@ -799,7 +799,10 @@ export class RoomManager {
           this.send(ws, { type: 'error', code: 'NOT_HOST', message: '请等待房主开启再来一局' });
           return;
         }
-        this.startRoomGame(room);
+        const rematchStarterId = room.game.mode === 'snooker'
+          ? room.game.lastOutcome?.matchWinnerId ?? undefined
+          : undefined;
+        this.startRoomGame(room, rematchStarterId);
         this.broadcastRoom(room);
         break;
       }
@@ -825,7 +828,7 @@ export class RoomManager {
     }
   }
 
-  private startRoomGame(room: Room): void {
+  private startRoomGame(room: Room, rematchStarterId?: string): void {
     const players: PlayerInfo[] = room.members.map((member) => ({
       id: member.id,
       name: member.name,
@@ -845,7 +848,7 @@ export class RoomManager {
         DEFAULT_PHYSICS_CONFIG,
       );
     } else {
-      room.game = createMatchState(players, room.boX, DEFAULT_PHYSICS_CONFIG);
+      room.game = createMatchState(players, room.boX, DEFAULT_PHYSICS_CONFIG, rematchStarterId);
     }
     room.status = 'playing';
   }

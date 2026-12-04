@@ -235,7 +235,6 @@ export interface PendingFoulDecision {
   foulingPlayerId: string;
   deciderPlayerId: string;
   wasOpeningShot: boolean;
-  wasSecondOpeningNoKill?: boolean;
   preShotCaps: CapState[];
   postShotCaps: CapState[];
   missStreak: number;
@@ -302,7 +301,7 @@ export interface GameState {
   caps: CapState[];
   /** True when the current turn is the opening break of a fresh/reset table (must touch opponent, must NOT knock them off) */
   isOpeningShot: boolean;
-  /** True during the second player's first turn of a fresh/reset rack (normal touch rules apply, but knocking opponent off is forbidden) */
+  /** The second player must also touch the opponent without either cap falling; invalid shots retry at no cost. */
   isSecondOpeningNoKill?: boolean;
   /** True when the current shooter is in "重解" mode after opponent chose 复位 (can retry or forfeit +5 pts to reset) */
   inResnooker: boolean;
@@ -314,7 +313,7 @@ export interface GameState {
   pendingFoul: PendingFoulDecision | null;
   /** Opening Rock-Paper-Scissors state (present in snooker mode) */
   rps?: RpsState;
-  /** Player ID who won opening RPS and shoots first in Round 1 (rounds alternate thereafter) */
+  /** Round 1 starter, chosen by RPS in a new match or the previous winner in a rematch. */
   openingStarterPlayerId?: string;
   /** Demon mode state (present when mode === 'demon') */
   demon?: DemonModeState;

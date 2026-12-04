@@ -30,7 +30,12 @@
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
   -webkit-touch-callout: none;
+  -webkit-user-select: none;
   user-select: none;
+}
+
+button {
+  touch-action: manipulation;
 }
 
 input,
@@ -42,6 +47,7 @@ textarea {
 
 img.allow-longpress {
   -webkit-touch-callout: default;
+  -webkit-user-select: auto;
   user-select: auto;
   pointer-events: auto;
 }

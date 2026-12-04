@@ -251,7 +251,7 @@ test('host can kick offline guest and lobby auto-evicts offline guest after 20s'
   assert.equal(summary.playerCount, 1);
 });
 
-test('online emoji broadcast and foul_decision / forfeit_resnooker flow work end-to-end', () => {
+test('online opening retries, scoring, and rematch agree on the authority', () => {
   const manager = new RoomManager({ autoCleanup: false });
   const hostWs = new MockSocket();
   const guestWs = new MockSocket();
@@ -329,24 +329,82 @@ test('online emoji broadcast and foul_decision / forfeit_resnooker flow work end
   assert.equal(shot1.outcome.foul, false);
   assert.equal(shot1.nextState.isOpeningShot, false);
 
-  // Guest deliberately misses upward -> enters foul_decision, host +1 pt
+  // A guest's missed opening retries with no penalty. Both clients see the same restored state.
   sendMsg(manager, guestWs, { type: 'shoot', shot: { angle: -Math.PI / 2, power: 0.3 } });
   const shot2 = hostWs.lastMessage();
   assert.equal(shot2?.type, 'shot_executed');
-  assert.equal(shot2.nextState.phase, 'foul_decision');
-  assert.equal(shot2.nextState.players[0].score, 1);
+  assert.deepEqual(shot2, guestWs.lastMessage());
+  assert.equal(shot2.nextState.phase, 'playing');
+  assert.equal(shot2.nextState.isSecondOpeningNoKill, true);
+  assert.equal(shot2.outcome.restoredToPreShot, true);
+  assert.equal(shot2.nextState.currentTurnPlayerId, guestId);
+  assert.deepEqual(shot2.nextState.players.map((p) => p.score), [0, 0]);
+  assert.deepEqual(shot2.nextState.caps, shot1.nextState.caps);
 
-  // Host chooses RESET -> guest enters resnooker mode
-  sendMsg(manager, hostWs, { type: 'foul_decision', decision: 'reset' });
-  const afterReset = guestWs.lastMessage();
+  // Guest completes the second legal opening shot, then host misses on a normal turn.
+  sendMsg(manager, guestWs, { type: 'shoot', shot: { angle: Math.PI, power: 0.33 } });
+  const legalGuest = hostWs.lastMessage();
+  assert.equal(legalGuest?.type, 'shot_executed');
+  assert.equal(legalGuest.outcome.hitOpponentCap, true);
+  assert.equal(legalGuest.nextState.currentTurnPlayerId, hostId);
+  assert.equal(legalGuest.nextState.isSecondOpeningNoKill, false);
+  sendMsg(manager, hostWs, { type: 'shoot', shot: { angle: -Math.PI / 2, power: 0.3 } });
+  const normalMiss = guestWs.lastMessage();
+  assert.equal(normalMiss?.type, 'shot_executed');
+  assert.equal(normalMiss.nextState.phase, 'foul_decision');
+  assert.equal(normalMiss.nextState.players[1].score, 1);
+
+  // Guest chooses RESET -> host enters resnooker mode.
+  sendMsg(manager, guestWs, { type: 'foul_decision', decision: 'reset' });
+  const afterReset = hostWs.lastMessage();
   assert.equal(afterReset?.type, 'room_updated');
   assert.equal(afterReset.room.game?.inResnooker, true);
 
-  // Guest chooses FORFEIT -> host gets +5 pts (total 6) & table resets to opening
-  sendMsg(manager, guestWs, { type: 'forfeit_resnooker' });
+  // Host forfeits; the guest gets +5 (total 6) and opens the next rack.
+  sendMsg(manager, hostWs, { type: 'forfeit_resnooker' });
   const afterForfeit = hostWs.lastMessage();
   assert.equal(afterForfeit?.type, 'room_updated');
-  assert.equal(afterForfeit.room.game?.players[0].score, 6);
+  assert.equal(afterForfeit.room.game?.players[1].score, 6);
   assert.equal(afterForfeit.room.game?.isOpeningShot, true);
   assert.equal(afterForfeit.room.game?.inResnooker, false);
+  assert.equal(afterForfeit.room.game?.currentTurnPlayerId, guestId);
+
+  // The scorer opens from the reracked position, then the other player takes the second opening.
+  sendMsg(manager, guestWs, { type: 'shoot', shot: { angle: 0, power: 0.52 } });
+  sendMsg(manager, hostWs, { type: 'shoot', shot: { angle: Math.PI, power: 0.33 } });
+  const afterOpening = guestWs.lastMessage();
+  assert.equal(afterOpening?.type, 'shot_executed');
+  assert.equal(afterOpening.nextState.isSecondOpeningNoKill, false);
+  assert.equal(afterOpening.nextState.currentTurnPlayerId, guestId);
+  const guestCap = afterOpening.nextState.caps.find((c) => c.playerId === guestId)!;
+  const hostCap = afterOpening.nextState.caps.find((c) => c.playerId === hostId)!;
+  const thirdAngle = Math.atan2(hostCap.y - guestCap.y, hostCap.x - guestCap.x);
+  sendMsg(manager, guestWs, { type: 'shoot', shot: { angle: thirdAngle, power: 0.36 } });
+  const legalThird = hostWs.lastMessage();
+  assert.equal(legalThird?.type, 'shot_executed');
+  assert.equal(legalThird.outcome.foul, false);
+  assert.equal(legalThird.nextState.currentTurnPlayerId, hostId);
+
+  // The guest wins on normal misses, even though the host won the first-match RPS.
+  for (let score = 7; score <= 21; score++) {
+    sendMsg(manager, hostWs, { type: 'shoot', shot: { angle: -Math.PI / 2, power: 0.12 } });
+    const scored = guestWs.lastMessage();
+    assert.equal(scored?.type, 'shot_executed');
+    assert.equal(scored.nextState.players[1].score, score);
+    if (score < 21) {
+      assert.equal(scored.nextState.phase, 'foul_decision');
+      sendMsg(manager, guestWs, { type: 'foul_decision', decision: 'reset' });
+    } else {
+      assert.equal(scored.nextState.phase, 'match_over');
+      assert.equal(scored.outcome.matchWinnerId, guestId);
+    }
+  }
+  sendMsg(manager, hostWs, { type: 'rematch' });
+  const rematch = guestWs.lastMessage();
+  assert.equal(rematch?.type, 'room_updated');
+  assert.deepEqual(rematch, hostWs.lastMessage());
+  assert.equal(rematch.room.game?.phase, 'playing');
+  assert.equal(rematch.room.game?.currentTurnPlayerId, guestId);
+  assert.equal(rematch.room.game?.isOpeningShot, true);
+  assert.deepEqual(rematch.room.game?.players.map((p) => p.score), [0, 0]);
 });

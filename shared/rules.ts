@@ -132,6 +132,7 @@ export function createMatchState(
   players: PlayerInfo[],
   boX: BoOption,
   physics: PhysicsConfig = DEFAULT_PHYSICS_CONFIG,
+  rematchStarterId?: string,
 ): GameState {
   if (players.length !== 2) {
     throw new Error('1v1 mode requires exactly 2 players');
@@ -142,6 +143,7 @@ export function createMatchState(
     wins: 0,
     score: 0,
   }));
+  const starter = cleanPlayers.find((p) => p.id === rematchStarterId);
 
   return {
     mode: 'snooker',
@@ -151,7 +153,7 @@ export function createMatchState(
     roundNumber: 1,
     roundAttempt: 1,
     rackNumber: 1,
-    phase: 'rps',
+    phase: starter ? 'playing' : 'rps',
     players: cleanPlayers,
     caps: createCapsForTable(cleanPlayers, 1, 1),
     isOpeningShot: true,
@@ -160,9 +162,9 @@ export function createMatchState(
     resnookerCaps: null,
     resnookerMissCount: 0,
     pendingFoul: null,
-    rps: createInitialRpsState(),
-    openingStarterPlayerId: undefined,
-    currentTurnPlayerId: cleanPlayers[0].id,
+    rps: starter ? undefined : createInitialRpsState(),
+    openingStarterPlayerId: starter?.id,
+    currentTurnPlayerId: starter?.id ?? cleanPlayers[0].id,
     shotsRemaining: 1,
     lastOutcome: null,
     physics: { ...physics },
@@ -257,11 +259,8 @@ export function resolveRpsChoice(
 
 export function startNextRound(state: GameState): GameState {
   const nextRoundNumber = state.roundNumber + 1;
-  const starterIdx = state.openingStarterPlayerId
-    ? state.players.findIndex((p) => p.id === state.openingStarterPlayerId)
-    : 0;
-  const baseIdx = starterIdx >= 0 ? starterIdx : 0;
-  const firstPlayerIdx = (baseIdx + nextRoundNumber - 1) % state.players.length;
+  const winnerId = state.lastOutcome?.roundWinnerId ?? state.openingStarterPlayerId;
+  const starter = state.players.find((p) => p.id === winnerId) ?? state.players[0];
   const resetPlayers = state.players.map((p) => ({
     ...p,
     score: 0,
@@ -281,7 +280,7 @@ export function startNextRound(state: GameState): GameState {
     resnookerCaps: null,
     resnookerMissCount: 0,
     pendingFoul: null,
-    currentTurnPlayerId: resetPlayers[firstPlayerIdx].id,
+    currentTurnPlayerId: starter.id,
     shotsRemaining: 1,
     lastOutcome: null,
   };
@@ -331,18 +330,17 @@ function awardPointsAndCheckWin(
 
 /**
  * Resolve a player's shot according to the 1v1 21-point Snooker rules:
- * - Opening shot: MUST touch opponent cap, MUST NOT knock opponent off (or fall off).
- *   - Any opening error (knocking opponent off, missing opponent, or falling off):
- *     0 points awarded, restore to opening positions and shooter retries the opening shot.
- *   - Touching opponent without knocking off: legal opening -> normal turn passes to opponent.
+ * - Both players' first shots of a fresh rack must touch the opponent without either cap falling.
+ *   On an opening error, neither player scores and the shooter retries from the pre-shot positions.
+ *   Normal play starts only after both players have made a valid opening shot.
  * - Normal turn: MUST touch opponent cap.
- *   - Knocking opponent off (shooter stays alive): shooter +5 pts, reset to opening positions (victim breaks).
+ *   - Knocking opponent off (shooter stays alive): shooter +5 pts and breaks the next rack.
  *   - Touching opponent (both alive): legal shot -> turn passes to opponent (clears resnooker).
  *   - Missing opponent (both alive): foul -> opponent +1 pt (same +1 pt on resnooker retries), enters `foul_decision`:
  *     opponent chooses 不复位 (keep & take turn) or 复位 (restore & shooter must 重解 or forfeit +5 pts to reset).
- *   - Shooter falls off while opponent survives: opponent +5 pts, reset to opening positions.
+ *   - Shooter falls off while opponent survives: opponent +5 pts and breaks the next rack.
  *   - Both fall off simultaneously (normal shot): 0 pts, reset to opening positions.
- * - First player to reach 21 points wins the round (BO(X) overall).
+ * - First player to reach 21 points wins the round and opens the next (BO(X) overall).
  */
 export function resolveSnookerShot(
   state: GameState,
@@ -386,9 +384,6 @@ export function resolveSnookerShot(
   let nextRackNumber = state.rackNumber;
   let nextIsOpening = false;
   let nextIsSecondOpeningNoKill = false;
-  let nextInResnooker = false;
-  let nextResnookerCaps: CapState[] | null = null;
-  let nextResnookerMissCount = 0;
   let nextPendingFoul: GameState['pendingFoul'] = null;
   let nextTurnPlayerId: string | null = opponent.id;
 
@@ -402,55 +397,29 @@ export function resolveSnookerShot(
   let matchWinnerId: string | null = null;
   let message = '';
 
-  if (isOpening) {
-    if (hitOpponent && !opponentAlive) {
-      // Opening foul: knocked opponent off -> 0 pts, restore & re-shoot opening
+  if (isOpening || isSecondNoKill) {
+    if (!hitOpponent || !shooterAlive || !opponentAlive) {
       foul = true;
       nextCaps = preShotCaps;
-      nextIsOpening = true;
+      nextIsOpening = isOpening;
+      nextIsSecondOpeningNoKill = isSecondNoKill;
       nextTurnPlayerId = shooterId;
       restoredToPreShot = true;
-      message = `开局不能击落对方！不计分，已复位请 ${shooter.name} 重新开球`;
-    } else if (!shooterAlive) {
-      // Opening self-fall -> 0 pts, restore & re-shoot opening
-      foul = true;
-      nextCaps = preShotCaps;
-      nextIsOpening = true;
-      nextTurnPlayerId = shooterId;
-      restoredToPreShot = true;
-      message = `开局落桌失误！不计分，已复位请 ${shooter.name} 重新开球`;
-    } else if (!hitOpponent) {
-      // Opening miss -> 0 pts, restore & re-shoot opening
-      foul = true;
-      nextCaps = preShotCaps;
-      nextIsOpening = true;
-      nextTurnPlayerId = shooterId;
-      restoredToPreShot = true;
-      message = `开局必须碰到对方！不计分，已复位请 ${shooter.name} 重新开球`;
-    } else {
-      // Legal opening shot: touched opponent & both caps stay on table
-      // Second player's first shot of this rack is also no-kill!
-      nextCaps = postCaps;
-      nextIsOpening = false;
+      const openingRole = isOpening ? '先手开局' : '后手开局';
+      const reason = !opponentAlive
+        ? '不能击落对方'
+        : !shooterAlive
+          ? '不能落桌'
+          : '必须碰到对方';
+      message = `${openingRole}${reason}！不计分，已复位，请 ${shooter.name} 重弹`;
+    } else if (isOpening) {
       nextIsSecondOpeningNoKill = true;
-      nextTurnPlayerId = opponent.id;
-      message = `${shooter.name} 开局碰盖成功，轮到 ${opponent.name}（首轮禁杀）`;
+      message = `${shooter.name} 开局碰盖成功，轮到 ${opponent.name}（后手必碰禁杀）`;
+    } else {
+      message = `${shooter.name} 开局碰盖成功，正式解锁击杀！轮到 ${opponent.name}`;
     }
   } else {
-    // Normal turn (or second player's first no-kill shot of the rack)
-    if (isSecondNoKill && hitOpponent && !opponentAlive) {
-      // Second player first-turn no-kill violation -> 0 pts, restore pre-shot caps & retry
-      foul = true;
-      nextCaps = preShotCaps;
-      nextIsOpening = false;
-      nextIsSecondOpeningNoKill = true;
-      nextInResnooker = state.inResnooker;
-      nextResnookerCaps = state.resnookerCaps ? cloneCaps(state.resnookerCaps) : null;
-      nextResnookerMissCount = state.resnookerMissCount;
-      nextTurnPlayerId = shooterId;
-      restoredToPreShot = true;
-      message = `首轮后手不能击落对方！不计分，已复位请 ${shooter.name} 重新弹盖`;
-    } else if (hitOpponent && !opponentAlive && shooterAlive) {
+    if (hitOpponent && !opponentAlive && shooterAlive) {
       // Clean knockoff -> shooter +5 pts!
       pointsAwardedToId = shooterId;
       pointsAwarded = KNOCKOFF_POINTS;
@@ -463,9 +432,9 @@ export function resolveSnookerShot(
         nextRackNumber += 1;
         nextCaps = createCapsForTable(nextPlayers, state.roundNumber, nextRackNumber);
         nextIsOpening = true;
-        nextTurnPlayerId = opponent.id;
+        nextTurnPlayerId = shooterId;
         tableResetToDefault = true;
-        message = `漂亮！${shooter.name} 击落对手 +${KNOCKOFF_POINTS} 分，回到开局位置`;
+        message = `漂亮！${shooter.name} 击落对手 +${KNOCKOFF_POINTS} 分，由 ${shooter.name} 先开球`;
       } else {
         nextTurnPlayerId = null;
         message = `${shooter.name} 击落对手 +${KNOCKOFF_POINTS} 分，达到 ${state.targetPoints} 分赢下第 ${state.roundNumber} 局！`;
@@ -492,15 +461,15 @@ export function resolveSnookerShot(
         nextRackNumber += 1;
         nextCaps = createCapsForTable(nextPlayers, state.roundNumber, nextRackNumber);
         nextIsOpening = true;
-        nextTurnPlayerId = shooterId;
+        nextTurnPlayerId = opponent.id;
         tableResetToDefault = true;
-        message = `${shooter.name} 不慎落桌！${opponent.name} +${KNOCKOFF_POINTS} 分，回到开局位置`;
+        message = `${shooter.name} 不慎落桌！${opponent.name} +${KNOCKOFF_POINTS} 分并先开球`;
       } else {
         nextTurnPlayerId = null;
         message = `${shooter.name} 落桌！${opponent.name} +${KNOCKOFF_POINTS} 分率先达到 ${state.targetPoints} 分获胜`;
       }
     } else if (!hitOpponent && shooterAlive && opponentAlive) {
-      // Normal miss: initial miss +2 pts, resnooker miss +1 pt -> enters foul_decision
+      // Both the initial miss and a resnooker miss award +1, then enter foul_decision.
       const penalty = state.inResnooker ? RESNOOKER_MISS_POINTS : FOUL_POINTS;
       foul = true;
       pointsAwardedToId = opponent.id;
@@ -520,7 +489,6 @@ export function resolveSnookerShot(
           foulingPlayerId: shooterId,
           deciderPlayerId: opponent.id,
           wasOpeningShot: false,
-          wasSecondOpeningNoKill: isSecondNoKill,
           preShotCaps,
           postShotCaps: cloneCaps(postCaps),
           missStreak: state.resnookerMissCount + 1,
@@ -539,10 +507,8 @@ export function resolveSnookerShot(
       nextIsSecondOpeningNoKill = false;
       nextTurnPlayerId = opponent.id;
       message = state.inResnooker
-        ? `${shooter.name} 重解成功！${isSecondNoKill ? '已解锁击杀，' : ''}轮到 ${opponent.name}`
-        : isSecondNoKill
-          ? `${shooter.name} 首轮碰盖成功，正式解锁击杀！轮到 ${opponent.name}`
-          : `轮到 ${opponent.name} 弹盖`;
+        ? `${shooter.name} 重解成功！轮到 ${opponent.name}`
+        : `轮到 ${opponent.name} 弹盖`;
     }
   }
 
@@ -573,9 +539,9 @@ export function resolveSnookerShot(
     caps: nextCaps,
     isOpeningShot: nextIsOpening,
     isSecondOpeningNoKill: nextIsSecondOpeningNoKill,
-    inResnooker: nextInResnooker,
-    resnookerCaps: nextResnookerCaps,
-    resnookerMissCount: nextResnookerMissCount,
+    inResnooker: false,
+    resnookerCaps: null,
+    resnookerMissCount: 0,
     pendingFoul: nextPendingFoul,
     currentTurnPlayerId: nextTurnPlayerId ?? state.currentTurnPlayerId,
     shotsRemaining: 1,
@@ -652,7 +618,7 @@ export function resolveFoulDecision(
     phase: 'playing',
     caps: cloneCaps(pf.preShotCaps),
     isOpeningShot: pf.wasOpeningShot,
-    isSecondOpeningNoKill: Boolean(pf.wasSecondOpeningNoKill),
+    isSecondOpeningNoKill: false,
     inResnooker: true,
     resnookerCaps: cloneCaps(pf.preShotCaps),
     resnookerMissCount: pf.missStreak,
@@ -734,7 +700,7 @@ export function resolveResnookerForfeit(
 
   const nextRackNumber = state.rackNumber + 1;
   const resetCaps = createCapsForTable(nextPlayers, state.roundNumber, nextRackNumber);
-  const message = `${shooter.name} 放弃重解！${opponent.name} +${KNOCKOFF_POINTS} 分，回到开局位置重新开始`;
+  const message = `${shooter.name} 放弃重解！${opponent.name} +${KNOCKOFF_POINTS} 分并先开球`;
 
   return {
     ...state,
@@ -748,7 +714,7 @@ export function resolveResnookerForfeit(
     resnookerCaps: null,
     resnookerMissCount: 0,
     pendingFoul: null,
-    currentTurnPlayerId: playerId,
+    currentTurnPlayerId: opponent.id,
     shotsRemaining: 1,
     lastOutcome: {
       shooterId: playerId,
@@ -764,7 +730,7 @@ export function resolveResnookerForfeit(
       roundWinnerId: null,
       roundDraw: false,
       matchWinnerId: null,
-      nextTurnPlayerId: playerId,
+      nextTurnPlayerId: opponent.id,
       nextShotsRemaining: 1,
       message,
     },

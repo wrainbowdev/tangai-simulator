@@ -313,6 +313,18 @@ class TangaiApp {
   constructor(root: HTMLElement) {
     this.root = root;
     setupMobileViewport();
+    // Embedded mobile browsers can dispatch a context menu/selection on long press even
+    // with touch-action disabled. Keep normal form selection and the WeChat poster menu.
+    const preventControlSelection = (event: Event) => {
+      if (
+        event.target instanceof Element &&
+        event.target.closest('button, #aim-pad-track, #arena-canvas')
+      ) {
+        event.preventDefault();
+      }
+    };
+    root.addEventListener('selectstart', preventControlSelection);
+    root.addEventListener('contextmenu', preventControlSelection);
 
     try {
       const savedName = localStorage.getItem('tgs_player_name');
@@ -972,7 +984,11 @@ class TangaiApp {
               this.activeModal = 'none';
               this.setSmartDefaultAim();
               this.startRpsWinReveal(this.game.rps.lastResult);
-            } else if (this.game.mode === 'snooker' && prevRound !== this.game.roundNumber) {
+            } else if (
+              this.game.mode === 'snooker' &&
+              this.game.phase === 'playing' &&
+              (prevRound !== this.game.roundNumber || prevPhase === 'match_over')
+            ) {
               this.clearRpsTimers();
               this.renderer?.clearEffects();
               this.activeModal = 'none';
@@ -981,7 +997,7 @@ class TangaiApp {
                 (p) => p.id === this.game!.currentTurnPlayerId,
               );
               this.showArenaToast(
-                `第 ${this.game.roundNumber} 局开始 · ${starter ? `${starter.name} 轮换先弹` : `先到 ${this.game.targetPoints} 分赢`}`,
+                `第 ${this.game.roundNumber} 局开始 · ${starter ? `${starter.name} 先弹` : `先到 ${this.game.targetPoints} 分赢`}`,
                 false,
                 2400,
               );
@@ -1165,7 +1181,7 @@ class TangaiApp {
     this.localWarriorOrderIndices = [indices[1], indices[2], indices[3]];
   }
 
-  private startLocalMatch(): void {
+  private startLocalMatch(rematchStarterId?: string): void {
     this.clearDemonReturnCountdown();
     this.clearRpsTimers();
     this.isOnlineGame = false;
@@ -1220,7 +1236,7 @@ class TangaiApp {
         score: 0,
       }));
 
-    this.game = createMatchState(players, this.localBoX, this.physicsConfig);
+    this.game = createMatchState(players, this.localBoX, this.physicsConfig, rematchStarterId);
     this.sim = null;
     this.activeModal = 'none';
     this.screen = 'game';
@@ -2595,11 +2611,11 @@ class TangaiApp {
                     : isDecider
                       ? `<span class="decision-tag">待决策</span>`
                       : isResnooker
-                        ? `<span class="resnooker-tag">重解${isSecondNoKill ? '禁杀' : '中'}</span>`
+                        ? `<span class="resnooker-tag">重解中</span>`
                         : isOpening
                           ? `<span class="opening-tag">开局必碰</span>`
                           : isSecondNoKill
-                            ? `<span class="opening-tag">首轮禁杀</span>`
+                            ? `<span class="opening-tag">后手必碰</span>`
                             : `<span>分</span>`
                 }
               </div>
@@ -2731,13 +2747,11 @@ class TangaiApp {
         turnLabelText = canControl
           ? `${this.escapeHtml(currentPlayer?.name ?? '')}${
               g.inResnooker
-                ? currentIsSecondNoKill
-                  ? ' · 重解（首轮禁杀）'
-                  : ' · 重解回合'
+                ? ' · 重解回合'
                 : currentIsOpening
                   ? ' · 开局必碰禁杀'
                   : currentIsSecondNoKill
-                    ? ' · 后手首轮禁杀'
+                    ? ' · 后手必碰禁杀'
                     : ' 的回合'
             }`
           : `等待 ${this.escapeHtml(currentPlayer?.name ?? '')} 操作`;
@@ -2923,7 +2937,7 @@ class TangaiApp {
             <div class="rps-head">
               <span class="rps-pill win">猜拳胜出 · 决定先手</span>
               <h2 class="rps-title">${this.escapeHtml(winner?.name ?? '')} 先弹！</h2>
-              <p class="rps-subtitle">胜者先开球，后续小局双方轮流先手</p>
+              <p class="rps-subtitle">胜者先开球，之后得分重开由得分方先弹</p>
             </div>
             <div class="rps-arena">
               ${renderWinSide(p0)}
@@ -3065,7 +3079,7 @@ class TangaiApp {
           <div class="rps-head">
             ${pillHtml}
             <h2 class="rps-title">石头剪刀布定先手</h2>
-            <p class="rps-subtitle">赢的先弹，后面轮流</p>
+            <p class="rps-subtitle">猜拳决定第一杆，得分重开后由得分方先弹</p>
           </div>
           <div class="rps-arena">
             ${renderActiveSide(p0)}
@@ -3117,10 +3131,10 @@ class TangaiApp {
                 : `
                   <ul class="rule-list">
                     <li><strong>胜负目标：</strong>1v1 对战，每小局采用计分制，<strong>率先达到 ${TARGET_POINTS} 分</strong>赢得该小局。</li>
-                    <li><strong>猜拳选先手：</strong>比赛开局通过<strong>石头剪刀布</strong>决定先手（平局重猜），<strong>赢的先弹</strong>，后续小局轮流先手。</li>
+                    <li><strong>先手：</strong>新比赛通过<strong>石头剪刀布</strong>决定先手（平局重猜）。因得分重新开球时，由<strong>得分方</strong>先手；赢下小局或比赛的玩家也在下一局先手。</li>
                     <li><strong>场地与缝隙：</strong>80×60cm 三面隔板课桌，中央为直径 12cm 圆形障碍；底边完全开放，两侧后 20cm 为低缝隙（慢速挡回、高速飞出）。</li>
-                    <li><strong>开局与首轮禁杀：</strong>每次开球先手<strong>必须碰到对方且不能击落对方</strong>（开局失误均不计分复位重打）；紧接着<strong>后手的第一杆同样不能击落对方</strong>（若击落则不计分复位重打），双方各完成首杆后正式解锁击杀。</li>
-                    <li><strong>击落得分：</strong>正常回合将对方击落桌面得 <strong>+${KNOCKOFF_POINTS} 分</strong>（自己落桌则对方得 +${KNOCKOFF_POINTS} 分），随后回到开局默认位置重新开球；同归于尽不计分重开。</li>
+                    <li><strong>开局必碰禁杀：</strong>先、后手的第一杆都必须碰到对方，且两枚盖子都不能落桌；失败不计分，恢复到该杆前的位置，由原出手者重弹。双方各完成一杆后才解锁击杀。</li>
+                    <li><strong>击落得分：</strong>正常回合击落对方得 <strong>+${KNOCKOFF_POINTS} 分</strong>（自己落桌则对方得 +${KNOCKOFF_POINTS} 分），回到开局位置后由得分方先弹。双方同时落桌不计分，由该杆的对手先弹。</li>
                     <li><strong>空杆与重解：</strong>正常回合未碰到对方时，对方得 <strong>+${FOUL_POINTS} 分</strong>，并可选择「不复位」或「复位」（恢复位置让犯规方「重解」，也可放弃重解直接判对方 +${KNOCKOFF_POINTS} 分重开）。</li>
                     <li><strong>统一蓄力手感：</strong>拖动白色圆点或底部微调条瞄准，按住力度盘会在最小与最大间<strong>来回摆动</strong>，松开触发；高力度区窗口更短、考验时机。</li>
                   </ul>
@@ -3496,7 +3510,7 @@ class TangaiApp {
           (p) => p.id === this.game!.currentTurnPlayerId,
         );
         this.showArenaToast(
-          `第 ${this.game.roundNumber} 局开始 · ${starter?.name ?? ''} 轮换先弹`,
+          `第 ${this.game.roundNumber} 局开始 · ${starter?.name ?? ''} 先弹`,
           false,
           2200,
         );
@@ -3508,7 +3522,10 @@ class TangaiApp {
       if (this.isOnlineGame) {
         this.network.send({ type: 'rematch' });
       } else {
-        this.startLocalMatch();
+        const rematchStarterId = this.game.mode === 'snooker'
+          ? this.game.lastOutcome?.matchWinnerId ?? undefined
+          : undefined;
+        this.startLocalMatch(rematchStarterId);
       }
     });
 
@@ -4104,7 +4121,7 @@ class TangaiApp {
     };
 
     fireBtn?.addEventListener('pointerdown', (e) => {
-      if (!this.canControlCurrentTurn()) return;
+      if (!e.isPrimary || e.button !== 0 || !this.canControlCurrentTurn()) return;
       e.preventDefault();
       fireBtn.setPointerCapture(e.pointerId);
       this.beginCharge(e.pointerId);
@@ -4121,11 +4138,13 @@ class TangaiApp {
         this.releaseCharge(shouldCancel);
       }
     });
-    fireBtn?.addEventListener('pointercancel', (e) => {
+    const cancelCapturedCharge = (e: PointerEvent) => {
       if (this.isCharging && this.chargePointerId === e.pointerId) {
         this.releaseCharge(true);
       }
-    });
+    };
+    fireBtn?.addEventListener('pointercancel', cancelCapturedCharge);
+    fireBtn?.addEventListener('lostpointercapture', cancelCapturedCharge);
 
     this.updateDynamicDeckUI();
     this.startLoop();
