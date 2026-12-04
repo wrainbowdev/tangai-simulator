@@ -165,23 +165,25 @@ test('1v1 opening RPS: draw re-rolls and winner shoots first in a new match', ()
 
 });
 
-test('1v1 opening rules: must touch without knocking off; opening errors cost 0 pts and restore', () => {
+test('1v1 opening rules: must avoid contact and keep both caps on the table; opening errors cost 0 pts and restore', () => {
   const state = createPlayingMatch(3, 'p1');
   assert.equal(isPlayerOpeningShot(state, 'p1'), true);
   assert.equal(state.targetPoints, TARGET_POINTS);
 
-  // 1. Opening miss -> 0 pts, restored to pre-shot opening positions, still p1's opening turn
+  // 1. Opening contact -> 0 pts, restored to pre-shot opening positions, still p1's opening turn
   const origP1X = state.caps[0].x;
   const origP1Y = state.caps[0].y;
-  const miss = resolveSnookerShot(state, 'p1', { angle: -Math.PI / 2, power: 0.35 });
-  assert.equal(miss.outcome.foul, true);
-  assert.equal(miss.outcome.pointsAwarded, 0);
-  assert.equal(miss.outcome.restoredToPreShot, true);
-  assert.equal(miss.nextState.players[1].score, 0);
-  assert.equal(miss.nextState.isOpeningShot, true);
-  assert.equal(miss.nextState.currentTurnPlayerId, 'p1');
-  assert.equal(miss.nextState.caps[0].x, origP1X);
-  assert.equal(miss.nextState.caps[0].y, origP1Y);
+  const contact = resolveSnookerShot(state, 'p1', { angle: 0, power: 0.52 });
+  assert.equal(contact.outcome.hitOpponentCap, true);
+  assert.deepEqual(contact.simulation.eliminatedIds, []);
+  assert.equal(contact.outcome.foul, true);
+  assert.equal(contact.outcome.pointsAwarded, 0);
+  assert.equal(contact.outcome.restoredToPreShot, true);
+  assert.equal(contact.nextState.players[1].score, 0);
+  assert.equal(contact.nextState.isOpeningShot, true);
+  assert.equal(contact.nextState.currentTurnPlayerId, 'p1');
+  assert.equal(contact.nextState.caps[0].x, origP1X);
+  assert.equal(contact.nextState.caps[0].y, origP1Y);
 
   // 2. Opening knockoff -> 0 pts, restored to pre-shot opening positions, still p1's opening turn
   const koState = createPlayingMatch(3, 'p1');
@@ -197,10 +199,10 @@ test('1v1 opening rules: must touch without knocking off; opening errors cost 0 
   assert.equal(openKo.nextState.caps[1].alive, true);
   assert.equal(openKo.nextState.caps[1].y, 54);
 
-  // 3. Legal opening touch (both stay on table) -> passes to p2 with second-player no-kill active!
-  const legalOpen = resolveSnookerShot(state, 'p1', { angle: 0, power: 0.52 });
+  // 3. Legal contact-free opening (both stay on table) -> passes to p2 with second-player no-kill active!
+  const legalOpen = resolveSnookerShot(state, 'p1', { angle: -Math.PI / 2, power: 0.12 });
   assert.equal(legalOpen.outcome.foul, false);
-  assert.equal(legalOpen.outcome.hitOpponentCap, true);
+  assert.equal(legalOpen.outcome.hitOpponentCap, false);
   assert.equal(legalOpen.nextState.isOpeningShot, false);
   assert.equal(legalOpen.nextState.isSecondOpeningNoKill, true);
   assert.equal(isPlayerSecondNoKillShot(legalOpen.nextState, 'p2'), true);
@@ -223,29 +225,32 @@ test('1v1 opening rules: must touch without knocking off; opening errors cost 0 
   assert.equal(p2KillAttempt.nextState.isSecondOpeningNoKill, true);
   assert.equal(p2KillAttempt.nextState.caps.find((c) => c.playerId === 'p1')?.alive, true);
 
-  // 5. A second-player opening miss retries in place at no cost (not a regular +1 foul).
+  // 5. A second-player opening contact retries in place at no cost (not a regular +1 foul).
   p2KillState.players = p2KillState.players.map((p) => ({ ...p, score: p.id === 'p1' ? 8 : 7 }));
-  const p2Miss = resolveSnookerShot(p2KillState, 'p2', { angle: 0, power: 0.3 });
-  assert.equal(p2Miss.outcome.hitOpponentCap, false);
-  assert.equal(p2Miss.outcome.foul, true);
-  assert.equal(p2Miss.outcome.pointsAwarded, 0);
-  assert.equal(p2Miss.outcome.restoredToPreShot, true);
-  assert.equal(p2Miss.nextState.phase, 'playing');
-  assert.deepEqual(p2Miss.nextState.players, p2KillState.players);
-  assert.equal(p2Miss.nextState.pendingFoul, null);
-  assert.equal(p2Miss.nextState.inResnooker, false);
-  assert.equal(p2Miss.nextState.currentTurnPlayerId, 'p2');
-  assert.equal(p2Miss.nextState.rackNumber, p2KillState.rackNumber);
-  assert.equal(isPlayerSecondNoKillShot(p2Miss.nextState, 'p2'), true);
+  p2KillState.caps[0] = { ...p2KillState.caps[0], x: 25, y: 20 };
+  p2KillState.caps[1] = { ...p2KillState.caps[1], x: 55, y: 20 };
+  const p2Contact = resolveSnookerShot(p2KillState, 'p2', { angle: Math.PI, power: 0.45 });
+  assert.equal(p2Contact.outcome.hitOpponentCap, true);
+  assert.deepEqual(p2Contact.simulation.eliminatedIds, []);
+  assert.equal(p2Contact.outcome.foul, true);
+  assert.equal(p2Contact.outcome.pointsAwarded, 0);
+  assert.equal(p2Contact.outcome.restoredToPreShot, true);
+  assert.equal(p2Contact.nextState.phase, 'playing');
+  assert.deepEqual(p2Contact.nextState.players, p2KillState.players);
+  assert.equal(p2Contact.nextState.pendingFoul, null);
+  assert.equal(p2Contact.nextState.inResnooker, false);
+  assert.equal(p2Contact.nextState.currentTurnPlayerId, 'p2');
+  assert.equal(p2Contact.nextState.rackNumber, p2KillState.rackNumber);
+  assert.equal(isPlayerSecondNoKillShot(p2Contact.nextState, 'p2'), true);
   const positions = (caps: CapState[]) => caps.map(({ x, y, angle, alive }) => ({ x, y, angle, alive }));
-  assert.deepEqual(positions(p2Miss.nextState.caps), positions(p2KillState.caps));
+  assert.deepEqual(positions(p2Contact.nextState.caps), positions(p2KillState.caps));
 
   // Same rule for a self-fall at the second opening, even with the other cap untouched.
   const p2FallState = {
-    ...p2Miss.nextState,
+    ...p2Contact.nextState,
     caps: [
-      { ...p2Miss.nextState.caps[0], x: 40, y: 45 },
-      { ...p2Miss.nextState.caps[1], x: 15, y: 55 },
+      { ...p2Contact.nextState.caps[0], x: 40, y: 45 },
+      { ...p2Contact.nextState.caps[1], x: 15, y: 55 },
     ],
   };
   const p2Fall = resolveSnookerShot(p2FallState, 'p2', { angle: Math.PI / 2, power: 0.6 });
@@ -256,7 +261,7 @@ test('1v1 opening rules: must touch without knocking off; opening errors cost 0 
   assert.equal(isPlayerSecondNoKillShot(p2Fall.nextState, 'p2'), true);
   assert.deepEqual(p2Fall.nextState.players, p2FallState.players);
 
-  // 6. Once p2 completes a legal non-lethal touch -> killing unlocks for p1's next turn!
+  // 6. Once p2 completes a legal non-contact shot -> killing unlocks for p1's next turn!
   const p2SafeState = {
     ...legalOpen.nextState,
     caps: [
@@ -264,7 +269,8 @@ test('1v1 opening rules: must touch without knocking off; opening errors cost 0 
       { playerId: 'p2', x: 55, y: 20, vx: 0, vy: 0, angle: 0, omega: 0, alive: true },
     ],
   };
-  const p2Legal = resolveSnookerShot(p2SafeState, 'p2', { angle: Math.PI, power: 0.45 });
+  const p2Legal = resolveSnookerShot(p2SafeState, 'p2', { angle: Math.PI / 2, power: 0.12 });
+  assert.equal(p2Legal.outcome.hitOpponentCap, false);
   assert.equal(p2Legal.outcome.foul, false);
   assert.equal(p2Legal.nextState.isSecondOpeningNoKill, false);
   assert.equal(p2Legal.nextState.currentTurnPlayerId, 'p1');

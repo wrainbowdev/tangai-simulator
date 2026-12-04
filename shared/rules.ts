@@ -398,7 +398,7 @@ export function resolveSnookerShot(
   let message = '';
 
   if (isOpening || isSecondNoKill) {
-    if (!hitOpponent || !shooterAlive || !opponentAlive) {
+    if (hitOpponent || !shooterAlive || !opponentAlive) {
       foul = true;
       nextCaps = preShotCaps;
       nextIsOpening = isOpening;
@@ -410,13 +410,13 @@ export function resolveSnookerShot(
         ? '不能击落对方'
         : !shooterAlive
           ? '不能落桌'
-          : '必须碰到对方';
+          : '不能碰对方盖子';
       message = `${openingRole}${reason}！不计分，已复位，请 ${shooter.name} 重弹`;
     } else if (isOpening) {
       nextIsSecondOpeningNoKill = true;
-      message = `${shooter.name} 开局碰盖成功，轮到 ${opponent.name}（后手必碰禁杀）`;
+      message = `${shooter.name} 开局合规，轮到 ${opponent.name}（后手勿碰对方）`;
     } else {
-      message = `${shooter.name} 开局碰盖成功，正式解锁击杀！轮到 ${opponent.name}`;
+      message = `${shooter.name} 开局合规，正式解锁击杀！轮到 ${opponent.name}`;
     }
   } else {
     if (hitOpponent && !opponentAlive && shooterAlive) {

@@ -575,7 +575,7 @@ class TangaiApp {
     if (this.screen === 'game' && this.game) {
       const winner = this.game.players.find((p) => p.id === winnerId);
       if (winner) {
-        this.showArenaToast(`${winner.name} 先弹开球 · 开局必碰禁杀`, false, 2600);
+        this.showArenaToast(`${winner.name} 先弹开球 · 开局勿碰对方`, false, 2600);
       }
       this.renderScreen();
     }
@@ -2122,7 +2122,7 @@ class TangaiApp {
           <div class="mode-switch-row">
             <button class="mode-card-btn ${!isDemon ? 'active' : ''}" data-local-mode="snooker">
               <span class="mode-card-title">1v1 斯诺克</span>
-              <span class="mode-card-desc">2人 · 必碰计分先到21</span>
+              <span class="mode-card-desc">2人 · 斯诺克计分先到21</span>
             </button>
             <button class="mode-card-btn ${isDemon ? 'active demon-active' : ''}" data-local-mode="demon">
               <span class="mode-card-title">4人 魔王模式</span>
@@ -2626,9 +2626,9 @@ class TangaiApp {
                       : isResnooker
                         ? `<span class="resnooker-tag">重解中</span>`
                         : isOpening
-                          ? `<span class="opening-tag">开局必碰</span>`
+                          ? `<span class="opening-tag">开局勿碰</span>`
                           : isSecondNoKill
-                            ? `<span class="opening-tag">后手必碰</span>`
+                            ? `<span class="opening-tag">后手勿碰</span>`
                             : `<span>分</span>`
                 }
               </div>
@@ -2762,9 +2762,9 @@ class TangaiApp {
               g.inResnooker
                 ? ' · 重解回合'
                 : currentIsOpening
-                  ? ' · 开局必碰禁杀'
+                  ? ' · 开局勿碰对方'
                   : currentIsSecondNoKill
-                    ? ' · 后手必碰禁杀'
+                    ? ' · 后手勿碰对方'
                     : ' 的回合'
             }`
           : `等待 ${this.escapeHtml(currentPlayer?.name ?? '')} 操作`;
@@ -3146,7 +3146,7 @@ class TangaiApp {
                     <li><strong>胜负目标：</strong>1v1 对战，每小局采用计分制，<strong>率先达到 ${TARGET_POINTS} 分</strong>赢得该小局。</li>
                     <li><strong>先手：</strong>新比赛通过<strong>石头剪刀布</strong>决定先手（平局重猜）。因得分重新开球时，由<strong>得分方</strong>先手；赢下小局或比赛的玩家也在下一局先手。</li>
                     <li><strong>场地与缝隙：</strong>80×60cm 三面隔板课桌，中央为直径 12cm 圆形障碍；底边完全开放，两侧后 20cm 为低缝隙（慢速挡回、高速飞出）。</li>
-                    <li><strong>开局必碰禁杀：</strong>先、后手的第一杆都必须碰到对方，且两枚盖子都不能落桌；失败不计分，恢复到该杆前的位置，由原出手者重弹。双方各完成一杆后才解锁击杀。</li>
+                    <li><strong>开局勿碰对方：</strong>先、后手的第一杆都不能碰对方盖子，两枚盖子也都必须留在桌上；失误不计分，恢复到该杆前的位置，由原出手者重弹。双方各完成一杆后才解锁击杀。</li>
                     <li><strong>击落得分：</strong>正常回合击落对方得 <strong>+${KNOCKOFF_POINTS} 分</strong>（自己落桌则对方得 +${KNOCKOFF_POINTS} 分），回到开局位置后由得分方先弹。双方同时落桌不计分，由该杆的对手先弹。</li>
                     <li><strong>空杆与重解：</strong>正常回合未碰到对方时，对方得 <strong>+${FOUL_POINTS} 分</strong>，并可选择「不复位」或「复位」（恢复位置让犯规方「重解」，也可放弃重解直接判对方 +${KNOCKOFF_POINTS} 分重开）。</li>
                     <li><strong>统一蓄力手感：</strong>拖动白色圆点或底部微调条瞄准，按住力度盘会在最小与最大间<strong>来回摆动</strong>，松开触发；高力度区窗口更短、考验时机。</li>

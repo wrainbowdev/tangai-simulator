@@ -322,30 +322,44 @@ test('online opening retries, scoring, and rematch agree on the authority', () =
   assert.equal(guestEmoji?.type, 'emoji_broadcast');
   assert.equal(guestEmoji.reaction.emojiId, 'fire');
 
-  // Host makes legal opening touch (caps at (20,42) and (60,42), angle 0, power 0.52)
+  // Host may not touch the other cap on their opening shot.
   sendMsg(manager, hostWs, { type: 'shoot', shot: { angle: 0, power: 0.52 } });
+  const hostContact = guestWs.lastMessage();
+  assert.equal(hostContact?.type, 'shot_executed');
+  assert.equal(hostContact.outcome.hitOpponentCap, true);
+  assert.equal(hostContact.outcome.restoredToPreShot, true);
+  assert.equal(hostContact.nextState.currentTurnPlayerId, hostId);
+  assert.equal(hostContact.nextState.isOpeningShot, true);
+  assert.deepEqual(hostContact.nextState.players.map((p) => p.score), [0, 0]);
+
+  // Host completes a contact-free opening.
+  sendMsg(manager, hostWs, { type: 'shoot', shot: { angle: -Math.PI / 2, power: 0.12 } });
   const shot1 = guestWs.lastMessage();
   assert.equal(shot1?.type, 'shot_executed');
   assert.equal(shot1.outcome.foul, false);
   assert.equal(shot1.nextState.isOpeningShot, false);
 
-  // A guest's missed opening retries with no penalty. Both clients see the same restored state.
-  sendMsg(manager, guestWs, { type: 'shoot', shot: { angle: -Math.PI / 2, power: 0.3 } });
+  // Guest also retries after touching the other cap. Both clients see the restored state.
+  const target = shot1.nextState.caps.find((c) => c.playerId === hostId)!;
+  const origin = shot1.nextState.caps.find((c) => c.playerId === guestId)!;
+  const guestOpeningAngle = Math.atan2(target.y - origin.y, target.x - origin.x);
+  sendMsg(manager, guestWs, { type: 'shoot', shot: { angle: guestOpeningAngle, power: 0.52 } });
   const shot2 = hostWs.lastMessage();
   assert.equal(shot2?.type, 'shot_executed');
   assert.deepEqual(shot2, guestWs.lastMessage());
   assert.equal(shot2.nextState.phase, 'playing');
   assert.equal(shot2.nextState.isSecondOpeningNoKill, true);
+  assert.equal(shot2.outcome.hitOpponentCap, true);
   assert.equal(shot2.outcome.restoredToPreShot, true);
   assert.equal(shot2.nextState.currentTurnPlayerId, guestId);
   assert.deepEqual(shot2.nextState.players.map((p) => p.score), [0, 0]);
   assert.deepEqual(shot2.nextState.caps, shot1.nextState.caps);
 
   // Guest completes the second legal opening shot, then host misses on a normal turn.
-  sendMsg(manager, guestWs, { type: 'shoot', shot: { angle: Math.PI, power: 0.33 } });
+  sendMsg(manager, guestWs, { type: 'shoot', shot: { angle: -Math.PI / 2, power: 0.12 } });
   const legalGuest = hostWs.lastMessage();
   assert.equal(legalGuest?.type, 'shot_executed');
-  assert.equal(legalGuest.outcome.hitOpponentCap, true);
+  assert.equal(legalGuest.outcome.hitOpponentCap, false);
   assert.equal(legalGuest.nextState.currentTurnPlayerId, hostId);
   assert.equal(legalGuest.nextState.isSecondOpeningNoKill, false);
   sendMsg(manager, hostWs, { type: 'shoot', shot: { angle: -Math.PI / 2, power: 0.3 } });
@@ -370,8 +384,8 @@ test('online opening retries, scoring, and rematch agree on the authority', () =
   assert.equal(afterForfeit.room.game?.currentTurnPlayerId, guestId);
 
   // The scorer opens from the reracked position, then the other player takes the second opening.
-  sendMsg(manager, guestWs, { type: 'shoot', shot: { angle: 0, power: 0.52 } });
-  sendMsg(manager, hostWs, { type: 'shoot', shot: { angle: Math.PI, power: 0.33 } });
+  sendMsg(manager, guestWs, { type: 'shoot', shot: { angle: Math.PI / 2, power: 0.12 } });
+  sendMsg(manager, hostWs, { type: 'shoot', shot: { angle: Math.PI / 2, power: 0.12 } });
   const afterOpening = guestWs.lastMessage();
   assert.equal(afterOpening?.type, 'shot_executed');
   assert.equal(afterOpening.nextState.isSecondOpeningNoKill, false);
@@ -379,10 +393,10 @@ test('online opening retries, scoring, and rematch agree on the authority', () =
   const guestCap = afterOpening.nextState.caps.find((c) => c.playerId === guestId)!;
   const hostCap = afterOpening.nextState.caps.find((c) => c.playerId === hostId)!;
   const thirdAngle = Math.atan2(hostCap.y - guestCap.y, hostCap.x - guestCap.x);
-  sendMsg(manager, guestWs, { type: 'shoot', shot: { angle: thirdAngle, power: 0.36 } });
+  sendMsg(manager, guestWs, { type: 'shoot', shot: { angle: thirdAngle, power: 0.52 } });
   const legalThird = hostWs.lastMessage();
   assert.equal(legalThird?.type, 'shot_executed');
-  assert.equal(legalThird.outcome.foul, false);
+  assert.equal(legalThird.outcome.foul, false, legalThird.outcome.message);
   assert.equal(legalThird.nextState.currentTurnPlayerId, hostId);
 
   // The guest wins on normal misses, even though the host won the first-match RPS.
