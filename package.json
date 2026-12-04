@@ -1,0 +1,30 @@
+{
+  "name": "tangai-simulator",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Tangai Simulator (弹盖模拟器) - Mobile-first portrait tabletop bottle-cap flicking game with local pass-and-play and online room multiplayer",
+  "scripts": {
+    "dev": "concurrently -k \"npm:dev:server\" \"npm:dev:client\"",
+    "dev:client": "vite",
+    "dev:server": "tsx watch server/index.ts",
+    "build": "vite build && tsc -p tsconfig.server.json",
+    "start": "node dist-server/server/index.js",
+    "test": "tsx --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "deploy:cf": "npm run build && npx wrangler deploy -c wrangler.worker.toml && npx wrangler pages deploy dist --project-name tangaisimulator --branch main"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/qrcode": "^1.5.5",
+    "@types/ws": "^8.18.1",
+    "concurrently": "^9.1.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0"
+  }
+}

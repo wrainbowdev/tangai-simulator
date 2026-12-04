@@ -1,0 +1,7 @@
+name = "tangaisimulator"
+compatibility_date = "2025-05-01"
+pages_build_output_dir = "./dist"
+
+[[services]]
+binding = "GAME_WORKER"
+service = "tangaisimulator"
